@@ -2,6 +2,7 @@ import os
 import sys
 from pathlib import Path
 import io
+import math
 
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
@@ -60,7 +61,8 @@ QProgressBar {
     border-radius: 4px;
     background-color: #F3F4F6;
     text-align: center;
-    color: transparent;
+    color: #1F2937;
+    font-weight: bold;
 }
 QProgressBar::chunk {
     background-color: #3B82F6;
@@ -108,7 +110,8 @@ QProgressBar {
     border-radius: 4px;
     background-color: #111827;
     text-align: center;
-    color: transparent;
+    color: #F9FAFB;
+    font-weight: bold;
 }
 QProgressBar::chunk {
     background-color: #3B82F6;
@@ -402,9 +405,9 @@ class UniversalConverterApp(QMainWindow):
         self.content_layout.addWidget(self.status_label, alignment=Qt.AlignCenter)
         
         self.progress_bar = QProgressBar()
-        self.progress_bar.setRange(0, 0) # Indeterminate
-        self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(6)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setFixedHeight(24)
         self.progress_bar.hide()
         self.content_layout.addWidget(self.progress_bar)
         
@@ -423,8 +426,10 @@ class UniversalConverterApp(QMainWindow):
     def set_status(self, text, color=None):
         if color:
             self.status_label.setStyleSheet(f"color: {color};")
+            self.last_status_color = color
         else:
             self.status_label.setStyleSheet("")
+            self.last_status_color = None
         self.status_label.setText(text)
 
     def start_conversion(self, conversion_type):
@@ -444,7 +449,17 @@ class UniversalConverterApp(QMainWindow):
             self.set_status("Converting... Please wait.", "#F59E0B")
             for card in self.cards:
                 card.setDisabled(True)
+            self.progress_bar.setValue(0)
+            self.progress_bar.setFormat("0% - Calculating time...")
             self.progress_bar.show()
+            
+            # Start simulated progress
+            self.elapsed_ms = 0
+            self.estimated_ms = 12000 # 12 seconds estimation
+            if not hasattr(self, 'progress_timer'):
+                self.progress_timer = QTimer()
+                self.progress_timer.timeout.connect(self.update_progress)
+            self.progress_timer.start(50)
             
             # Start worker thread
             self.worker = ConversionWorker(conversion_type, file_path)
@@ -453,11 +468,46 @@ class UniversalConverterApp(QMainWindow):
             self.worker.start()
         else:
             self.set_status("Conversion cancelled.", "#9CA3AF")
-            
+
+    def update_progress(self):
+        self.elapsed_ms += 50
+        if self.elapsed_ms < self.estimated_ms:
+            # Smoothly go to 90% using an ease-out quad curve
+            t = self.elapsed_ms / self.estimated_ms
+            progress = (1 - (1 - t) * (1 - t)) * 90
+            rem_s = max(1, (self.estimated_ms - self.elapsed_ms) // 1000)
+            self.progress_bar.setValue(int(progress))
+            self.progress_bar.setFormat(f"{int(progress)}% - Time remaining: ~{rem_s}s")
+        else:
+            # Creep from 90% to 99%
+            extra_time = self.elapsed_ms - self.estimated_ms
+            progress = 90 + 9 * (1 - math.exp(-extra_time / 3000))
+            self.progress_bar.setValue(int(progress))
+            self.progress_bar.setFormat(f"{int(progress)}% - Finishing up...")
+
     def on_conversion_finished(self):
+        if hasattr(self, 'progress_timer'):
+            self.progress_timer.stop()
+            
+        is_success = getattr(self, 'last_status_color', '') == "#10B981"
+        
+        if is_success:
+            self.progress_bar.setFormat("%p% - Complete!")
+            self.finish_anim = QPropertyAnimation(self.progress_bar, b"value")
+            self.finish_anim.setDuration(400)
+            self.finish_anim.setStartValue(self.progress_bar.value())
+            self.finish_anim.setEndValue(100)
+            self.finish_anim.start()
+        else:
+            self.progress_bar.setFormat("Failed")
+            
+        QTimer.singleShot(2000, self.reset_ui)
+
+    def reset_ui(self):
         for card in self.cards:
             card.setDisabled(False)
         self.progress_bar.hide()
+        self.progress_bar.setValue(0)
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
