@@ -1,0 +1,8 @@
+PySide6
+pdf2docx
+pywin32
+pdfplumber
+pandas
+xlsxwriter
+PyMuPDF
+python-pptx
